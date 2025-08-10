@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RSI Crypto Live — Web</title>
+  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #111822;
+      --text: #e6edf3;
+      --muted: #9ba3af;
+      --ok: #1b5e20;
+      --ok2: #2e7d32;
+      --warn: #c62828;
+      --warn2: #b71c1c;
+      --accent: #1976d2;
+      --border: #1f2a37;
+      --line: rgba(255,255,255,0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #0f1520, #0d1117);
+    }
+    header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+      padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg);
+    }
+    label { font-size: 13px; color: var(--muted); }
+    select, input[type="number"] {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 8px; border-radius: 6px; font-size: 14px; min-width: 120px;
+    }
+    input[type="number"] { width: 80px; }
+    button {
+      background: var(--panel); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    button.primary { background: #2e7d32; border-color: #2e7d32; }
+    button.danger { background: #b71c1c; border-color: #b71c1c; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .info {
+      display: flex; gap: 18px; align-items: center; padding: 10px 14px;
+      background: var(--panel); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    }
+    .info-item { font-size: 15px; }
+    .signal-badge {
+      padding: 6px 10px; border-radius: 8px; font-weight: 700; letter-spacing: 0.3px;
+      color: #fff; display: inline-block;
+    }
+    .layout {
+      display: grid; grid-template-columns: 1fr 320px; gap: 10px;
+      padding: 10px 10px 14px;
+    }
+    .charts {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+    }
+    .chart { width: 100%; }
+    #chartPrice { height: 420px; }
+    #chartRSI { height: 180px; }
+    .history {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+      display: flex; flex-direction: column; min-height: 300px;
+    }
+    .history h3 { margin: 8px 6px; font-size: 14px; }
+    .history-list {
+      font-family: Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #e5e7eb; background: #0f0f0f; border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px; height: 600px; overflow: auto; font-size: 12px;
+    }
+    .history-list .entry { white-space: pre; padding: 3px 2px; border-bottom: 1px dashed #222; }
+    .footer-note { color: var(--muted); font-size: 12px; padding: 6px 12px; }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+      .history-list { height: 240px; }
+      #chartPrice { height: 360px; } #chartRSI { height: 160px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>RSI Crypto Live — Web</h1>
+    <div style="font-size:12px;color:var(--muted)">Binance klines + RSI (Wilder) with signals</div>
+  </header>
+
+  <div class="controls">
+    <div>
+      <label>Symbol</label><br/>
+      <select id="symbol"></select>
+    </div>
+    <div>
+      <label>Interval</label><br/>
+      <select id="interval">
+        <option>1m</option>
+        <option>3m</option>
+        <option>5m</option>
+        <option>15m</option>
+        <option>1h</option>
+        <option>4h</option>
+      </select>
+    </div>
+    <div>
+      <label>Refresh (s)</label><br/>
+      <input id="refresh" type="number" min="1" value="10" />
+    </div>
+    <div style="display:flex; gap:8px; align-items:flex-end;">
+      <button id="btnStart" class="primary">Start</button>
+      <button id="btnStop" class="danger" disabled>Stop</button>
+      <button id="btnManual">Refresh Now</button>
+    </div>
+  </div>
+
+  <div class="info">
+    <div class="info-item" id="priceLabel">Price: --</div>
+    <div class="info-item" id="rsiLabel">RSI: --</div>
+    <div class="info-item"><span id="signalBadge" class="signal-badge" style="background:#444">Signal: --</span></div>
+    <div class="info-item" id="statusNote" style="color:var(--muted); font-size:12px;"></div>
+  </div>
+
+  <div class="layout">
+    <div class="charts">
+      <div id="chartPrice" class="chart"></div>
+      <div id="chartRSI" class="chart"></div>
+    </div>
+    <div class="history">
+      <h3>Signal History (latest on top)</h3>
+      <div id="historyList" class="history-list"></div>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    Note: Internet required. Binance API rate limits apply. If CORS/network fails in a wrapper, allow internet permission or use a trusted proxy.
+  </div>
+
+  <script>
+    // ----------------- CONFIG -----------------
+    const API_URL = "https://api.binance.com/api/v3/klines";
+    const SYMBOLS = {
+  "Bitcoin (BTC/USDT)": "BTCUSDT",
+  "Ethereum (ETH/USDT)": "ETHUSDT",
+  "Binance Coin (BNB/USDT)": "BNBUSDT",
+  "Cardano (ADA/USDT)": "ADAUSDT",
+  "Solana (SOL/USDT)": "SOLUSDT",
+  "XRP (XRP/USDT)": "XRPUSDT",
+  "Polkadot (DOT/USDT)": "DOTUSDT",
+  "Dogecoin (DOGE/USDT)": "DOGEUSDT",
+  "Shiba Inu (SHIB/USDT)": "SHIBUSDT",
+  "Avalanche (AVAX/USDT)": "AVAXUSDT",
+  "Litecoin (LTC/USDT)": "LTCUSDT",
+  "Chainlink (LINK/USDT)": "LINKUSDT",
+  "Polygon (MATIC/USDT)": "MATICUSDT",
+  "Algorand (ALGO/USDT)": "ALGOUSDT",
+  "Cosmos (ATOM/USDT)": "ATOMUSDT",
+  "VeChain (VET/USDT)": "VETUSDT",
+  "Tron (TRX/USDT)": "TRXUSDT",
+  "Ethereum Classic (ETC/USDT)": "ETCUSDT",
+  "Filecoin (FIL/USDT)": "FILUSDT",
+  "Internet Computer (ICP/USDT)": "ICPUSDT",
+  "Stellar (XLM/USDT)": "XLMUSDT",
+  "Axie Infinity (AXS/USDT)": "AXSUSDT",
+  "Theta Network (THETA/USDT)": "THETAUSDT",
+  "Aave (AAVE/USDT)": "AAVEUSDT",
+  "Tezos (XTZ/USDT)": "XTZUSDT",
+  "Decentraland (MANA/USDT)": "MANAUSDT",
+  "The Sandbox (SAND/USDT)": "SANDUSDT",
+  "Elrond (EGLD/USDT)": "EGLDUSDT",
+  "Hedera Hashgraph (HBAR/USDT)": "HBARUSDT",
+  "Enjin Coin (ENJ/USDT)": "ENJUSDT",
+  "Zilliqa (ZIL/USDT)": "ZILUSDT",
+  "Harmony (ONE/USDT)": "ONEUSDT",
+  "Chiliz (CHZ/USDT)": "CHZUSDT",
+  "Kusama (KSM/USDT)": "KSMUSDT",
+  "SushiSwap (SUSHI/USDT)": "SUSHIUSDT",
+  "Celsius (CEL/USDT)": "CELUSDT",
+  "Compound (COMP/USDT)": "COMPUSDT",
+  "Basic Attention Token (BAT/USDT)": "BATUSDT",
+  "1inch (1INCH/USDT)": "1INCHUSDT",
+  "OMG Network (OMG/USDT)": "OMGUSDT",
+  "REN (REN/USDT)": "RENUSDT",
+  "Curve DAO Token (CRV/USDT)": "CRVUSDT",
+  "Maker (MKR/USDT)": "MKRUSDT",
+  "Quant (QNT/USDT)": "QNTUSDT",
+  "Fantom (FTM/USDT)": "FTMUSDT",
+  "Neo (NEO/USDT)": "NEOUSDT",
+  "Decred (DCR/USDT)": "DCRUSDT",
+  "Bitcoin Cash (BCH/USDT)": "BCHUSDT",
+  "Dash (DASH/USDT)": "DASHUSDT",
+  "Zcash (ZEC/USDT)": "ZECUSDT"
+};
+
+    const DEFAULT_INTERVAL = "1m";
+    const CANDLES_LIMIT = 200;
+    const RSI_PERIOD = 14;
+    const UPPER_BAND = 75;
+    const MIDDLE_BAND = 50;
+    const LOWER_BAND = 30;
+    const MAX_HISTORY = 200;
+
+    // ----------------- DOM REFS -----------------
+    const elSymbol = document.getElementById("symbol");
+    const elInterval = document.getElementById("interval");
+    const elRefresh = document.getElementById("refresh");
+    const btnStart = document.getElementById("btnStart");
+    const btnStop = document.getElementById("btnStop");
+    const btnManual = document.getElementById("btnManual");
+    const priceLabel = document.getElementById("priceLabel");
+    const rsiLabel = document.getElementById("rsiLabel");
+    const signalBadge = document.getElementById("signalBadge");
+    const statusNote = document.getElementById("statusNote");
+    const historyList = document.getElementById("historyList");
+    const chartDivPrice = document.getElementById("chartPrice");
+    const chartDivRSI = document.getElementById("chartRSI");
+
+    // ----------------- STATE -----------------
+    let timer = null;
+    let historyEntries = [];
+
+    // ----------------- INIT -----------------
+    function init() {
+      // Populate symbols
+      Object.keys(SYMBOLS).forEach((k, i) => {
+        const opt = document.createElement("option");
+        opt.value = k; opt.textContent = k;
+        elSymbol.appendChild(opt);
+      });
+      elSymbol.value = Object.keys(SYMBOLS)[0] || "";
+
+      // Defaults
+      elInterval.value = DEFAULT_INTERVAL;
+
+      // Empty charts
+      Plotly.newPlot(chartDivPrice, [], {
+        paper_bgcolor: "#0d1117", plot_bgcolor: "#0d1117",
+        margin: {l:40,r:10,t:30,b:20}, font:{color:"#e6edf3"},
+        xaxis: {showgrid: true, gridcolor: "rgba(255,255,255,0.08)", rangeslider: {visible:false}},
+        yaxis: {showgrid: true, gridcolor: "rgba(255,255,255,0.08)"},
+        title: {text: "Price", x: 0.02, font: {size: 14}}
+      }, {displaylogo:false, responsive:true});
+
+      Plotly.newPlot(chartDivRSI, [], {
+        paper_bgcolor: "#0d1117", plot_bgcolor: "#0d1117",
+        margin: {l:40,r:10,t:10,b:26}, font:{color:"#e6edf3"},
+        xaxis: {showgrid: true, gridcolor: "rgba(255,255,255,0.08)", rangeslider: {visible:false}},
+        yaxis: {range: [0,100], showgrid: true, gridcolor: "rgba(255,255,255,0.08)"},
+        title: {text: "RSI", x: 0.02, font: {size: 14}}
+      }, {displaylogo:false, responsive:true});
+
+      // Events
+      btnStart.addEventListener("click", startAuto);
+      btnStop.addEventListener("click", stopAuto);
+      btnManual.addEventListener("click", fetchAndUpdate);
+
+      // Optional: auto-start
+      // startAuto();
+    }
+
+    // ----------------- HELPERS -----------------
+    function pad2(n){ return n.toString().padStart(2, "0"); }
+    function fmtDate(d){
+      const Y = d.getFullYear(), M = pad2(d.getMonth()+1), D = pad2(d.getDate());
+      const h = pad2(d.getHours()), m = pad2(d.getMinutes()), s = pad2(d.getSeconds());
+      return `${Y}-${M}-${D} ${h}:${m}:${s}`;
+    }
+    function formatPrice(p) {
+      if (!isFinite(p)) return "--";
+      let s = p.toFixed(8);
+      s = s.replace(/\.?0+$/, ""); // trim trailing zeros and dot
+      return Number(s).toLocaleString(undefined, { maximumFractionDigits: 8 });
+    }
+
+    function computeRSI(closes, period = RSI_PERIOD) {
+      // Wilder's RSI: initial avg gain/loss = simple avg over first 'period', then smoothed
+      const rsi = new Array(closes.length).fill(NaN);
+      if (!closes || closes.length < period + 1) return rsi;
+
+      const gains = new Array(closes.length).fill(0);
+      const losses = new Array(closes.length).fill(0);
+
+      for (let i = 1; i < closes.length; i++) {
+        const delta = closes[i] - closes[i-1];
+        gains[i] = Math.max(delta, 0);
+        losses[i] = Math.max(-delta, 0);
+      }
+
+      // initial averages
+      let avgGain = 0, avgLoss = 0;
+      for (let i = 1; i <= period; i++) {
+        avgGain += gains[i];
+        avgLoss += losses[i];
+      }
+      avgGain /= period;
+      avgLoss /= period;
+
+      // first RSI point at index 'period'
+      let rs = avgLoss === 0 ? Infinity : (avgGain / avgLoss);
+      rsi[period] = 100 - (100 / (1 + rs));
+
+      // smoothing
+      for (let i = period + 1; i < closes.length; i++) {
+        avgGain = (avgGain * (period - 1) + gains[i]) / period;
+        avgLoss = (avgLoss * (period - 1) + losses[i]) / period;
+        rs = avgLoss === 0 ? Infinity : (avgGain / avgLoss);
+        rsi[i] = 100 - (100 / (1 + rs));
+      }
+      return rsi;
+    }
+
+    function getSignal(latestRSI) {
+      if (!isFinite(latestRSI)) {
+        return { text: "No RSI", bg: "#424242" };
+      }
+      if (latestRSI >= UPPER_BAND) return { text: "SELL (Overbought)", bg: "#b71c1c" };
+      if (latestRSI <= LOWER_BAND) return { text: "BUY (Oversold)", bg: "#1b5e20" };
+      if (latestRSI > MIDDLE_BAND) return { text: "BUY (Above Mid)", bg: "#2e7d32" };
+      return { text: "SELL (Below Mid)", bg: "#c62828" };
+    }
+
+    // ----------------- FETCH + UPDATE -----------------
+    async function fetchKlines(symbol, interval, limit = CANDLES_LIMIT) {
+      const url = `${API_URL}?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+      const res = await fetch(url, { method: "GET" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
+    async function fetchAndUpdate() {
+      const symbolKey = elSymbol.value;
+      const symbol = SYMBOLS[symbolKey];
+      const interval = elInterval.value || DEFAULT_INTERVAL;
+
+      try {
+        setStatus(`Fetching ${symbol} (${interval})...`);
+        const raw = await fetchKlines(symbol, interval, CANDLES_LIMIT);
+        if (!Array.isArray(raw) || raw.length === 0) throw new Error("No data");
+
+        // Parse data
+        const dates = raw.map(r => new Date(r[0]));
+        const opens = raw.map(r => parseFloat(r[1]));
+        const highs = raw.map(r => parseFloat(r[2]));
+        const lows  = raw.map(r => parseFloat(r[3]));
+        const closes= raw.map(r => parseFloat(r[4]));
+        const volumes= raw.map(r => parseFloat(r[5]));
+
+        const rsiArr = computeRSI(closes, RSI_PERIOD);
+        const latestPrice = closes[closes.length - 1];
+        const latestRSI = rsiArr[rsiArr.length - 1];
+
+        // Labels + signal
+        priceLabel.textContent = `Price: ${formatPrice(latestPrice)}`;
+        rsiLabel.textContent = isFinite(latestRSI) ? `RSI: ${latestRSI.toFixed(2)}` : `RSI: -`;
+        const sig = getSignal(latestRSI);
+        signalBadge.textContent = `Signal: ${sig.text}`;
+        signalBadge.style.background = sig.bg;
+
+        // History
+        const ts = fmtDate(new Date());
+        const entry = `${ts} | ${symbol} | ${formatPrice(latestPrice)} | RSI ${isFinite(latestRSI)?latestRSI.toFixed(2):"--"} | ${sig.text}`;
+        historyEntries.unshift(entry);
+        if (historyEntries.length > MAX_HISTORY) historyEntries.pop();
+        renderHistory();
+
+        // Charts
+        renderCharts(symbol, dates, opens, highs, lows, closes, rsiArr, latestRSI);
+
+        setStatus(`Updated at ${ts}`);
+      } catch (err) {
+        console.error(err);
+        signalBadge.textContent = `Signal: Error: ${err.message || err}`;
+        signalBadge.style.background = "#ffd54f";
+        signalBadge.style.color = "#000";
+        setStatus(`Error: ${err.message || err}`);
+      }
+    }
+
+    function renderHistory() {
+      historyList.innerHTML = "";
+      const show = historyEntries.slice(0, 100);
+      for (const e of show) {
+        const div = document.createElement("div");
+        div.className = "entry";
+        div.textContent = e;
+        historyList.appendChild(div);
+      }
+    }
+
+    function renderCharts(symbol, dates, opens, highs, lows, closes, rsiArr, latestRSI) {
+      // Price (candlestick)
+      const traceCandle = {
+        type: "candlestick",
+        x: dates,
+        open: opens, high: highs, low: lows, close: closes,
+        increasing: { line: { color: "#26a69a" } },
+        decreasing: { line: { color: "#ef5350" } },
+        name: symbol
+      };
+      const layoutPrice = {
+        paper_bgcolor: "#0d1117", plot_bgcolor: "#0d1117",
+        margin: { l: 40, r: 10, t: 30, b: 20 },
+        font: { color: "#e6edf3" },
+        xaxis: { showgrid: true, gridcolor: "rgba(255,255,255,0.08)", rangeslider: { visible: false } },
+        yaxis: { showgrid: true, gridcolor: "rgba(255,255,255,0.08)" },
+        title: { text: `${symbol} Price`, x: 0.02, font: { size: 14 } }
+      };
+      Plotly.react(chartDivPrice, [traceCandle], layoutPrice, {displaylogo:false, responsive:true});
+
+      // RSI (line + horizontal bands + last point)
+      const traceRSI = {
+        type: "scatter", mode: "lines",
+        x: dates, y: rsiArr, line: { color: "orange", width: 1.2 },
+        name: "RSI", hovertemplate: "RSI %{y:.2f}<extra></extra>"
+      };
+      const bandUpper = {
+        type: "scatter", mode: "lines",
+        x: dates, y: new Array(dates.length).fill(UPPER_BAND),
+        line: { color: "red", width: 1, dash: "dash" }, name: "Upper (75)", hoverinfo: "skip"
+      };
+      const bandMiddle = {
+        type: "scatter", mode: "lines",
+        x: dates, y: new Array(dates.length).fill(MIDDLE_BAND),
+        line: { color: "gray", width: 1, dash: "dot" }, name: "Middle (50)", hoverinfo: "skip"
+      };
+      const bandLower = {
+        type: "scatter", mode: "lines",
+        x: dates, y: new Array(dates.length).fill(LOWER_BAND),
+        line: { color: "green", width: 1, dash: "dash" }, name: "Lower (30)", hoverinfo: "skip"
+      };
+      const lastDot = isFinite(latestRSI) ? {
+        type: "scatter", mode: "markers",
+        x: [dates[dates.length - 1]], y: [latestRSI],
+        marker: { size: 8, color: latestRSI >= UPPER_BAND ? "red" : (latestRSI <= LOWER_BAND ? "green" : "white") },
+        name: "Latest", hovertemplate: "RSI %{y:.2f}<extra></extra>", showlegend: false
+      } : null;
+
+      const traces = [traceRSI, bandUpper, bandMiddle, bandLower];
+      if (lastDot) traces.push(lastDot);
+
+      const layoutRSI = {
+        paper_bgcolor: "#0d1117", plot_bgcolor: "#0d1117",
+        margin: { l: 40, r: 10, t: 10, b: 26 },
+        font: { color: "#e6edf3" },
+        xaxis: { showgrid: true, gridcolor: "rgba(255,255,255,0.08)", rangeslider: { visible: false } },
+        yaxis: { range: [0, 100], showgrid: true, gridcolor: "rgba(255,255,255,0.08)" },
+        title: { text: "RSI", x: 0.02, font: { size: 14 } },
+        showlegend: false
+      };
+      Plotly.react(chartDivRSI, traces, layoutRSI, {displaylogo:false, responsive:true});
+    }
+
+    function setStatus(msg) { statusNote.textContent = msg; }
+
+    // ----------------- AUTO REFRESH -----------------
+    function startAuto() {
+      if (timer) return;
+      fetchAndUpdate();
+      const secs = Math.max(1, parseInt(elRefresh.value || "10", 10));
+      timer = setInterval(fetchAndUpdate, secs * 1000);
+      btnStart.disabled = true;
+      btnStop.disabled = false;
+      setStatus(`Auto refresh: every ${secs}s`);
+    }
+    function stopAuto() {
+      if (!timer) return;
+      clearInterval(timer);
+      timer = null;
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+      setStatus("Stopped");
+    }
+
+    window.addEventListener("load", init);
+    window.addEventListener("beforeunload", () => { if (timer) clearInterval(timer); });
+  </script>
+</body>
+</html>
